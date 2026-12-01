@@ -2,20 +2,21 @@ import React,{createContext,useContext,useEffect,useMemo,useRef,useState} from '
 import {supabase,supabaseReady} from '../lib/supabase';
 const C=createContext(null); export const useStore=()=>useContext(C);
 export function StoreProvider({children}){
- const [products,setProducts]=useState([]),[categories,setCategories]=useState([]),[banners,setBanners]=useState([]),[settings,setSettings]=useState(null),[loading,setLoading]=useState(true),[catalogueError,setCatalogueError]=useState(''),[cart,setCart]=useState(()=>{try{return JSON.parse(localStorage.getItem('omoola-cart')||'[]')}catch{return[]}});
+ const [products,setProducts]=useState([]),[categories,setCategories]=useState([]),[banners,setBanners]=useState([]),[homepageVideo,setHomepageVideo]=useState(null),[settings,setSettings]=useState(null),[loading,setLoading]=useState(true),[catalogueError,setCatalogueError]=useState(''),[cart,setCart]=useState(()=>{try{return JSON.parse(localStorage.getItem('omoola-cart')||'[]')}catch{return[]}});
  const [session,setSession]=useState(null),[admin,setAdmin]=useState(false);
  const requestId=useRef(0);
  const load=async({silent=false}={})=>{
   const current=++requestId.current;
-  if(!supabaseReady||!supabase){setProducts([]);setCategories([]);setBanners([]);setSettings(null);setCatalogueError('The live store database is not configured.');setLoading(false);console.error('Live catalogue unavailable: Supabase environment variables are missing.');return}
+  if(!supabaseReady||!supabase){setProducts([]);setCategories([]);setBanners([]);setHomepageVideo(null);setSettings(null);setCatalogueError('The live store database is not configured.');setLoading(false);console.error('Live catalogue unavailable: Supabase environment variables are missing.');return}
   if(!silent)setLoading(true);
   try{
    // Public storefront reads use the same Supabase project and shared database as the admin dashboard.
    // Keep product reads independent from optional category/banner/settings requests.
-   const [categoryResult,bannerResult,settingsResult,countResult]=await Promise.all([
+   const [categoryResult,bannerResult,settingsResult,videoResult,countResult]=await Promise.all([
     supabase.from('categories').select('*').eq('is_active',true).order('sort_order'),
     supabase.from('promotional_banners').select('*').eq('is_active',true).order('sort_order'),
     supabase.from('website_settings').select('*').limit(1).maybeSingle(),
+    supabase.from('homepage_video').select('*').eq('is_active',true).limit(1).maybeSingle(),
     supabase.from('products').select('id',{count:'exact',head:true}).eq('is_active',true)
    ]);
    const categoryRows=categoryResult.error?[]:(categoryResult.data||[]);
@@ -33,11 +34,13 @@ export function StoreProvider({children}){
    setProducts(productRows.map(product=>({...product,category:categoryMap.get(product.category_id)||null})));
    setCategories(categoryRows);
    setBanners(bannerRows);
+   setHomepageVideo(videoResult.error?null:(videoResult.data||null));
    setSettings(settingsResult.error?null:(settingsResult.data||null));
    setCatalogueError('');
    if(categoryResult.error)console.error('Omoola categories could not be loaded:',categoryResult.error);
    if(bannerResult.error)console.error('Omoola homepage banners could not be loaded:',bannerResult.error);
    if(settingsResult.error)console.error('Omoola website settings could not be loaded:',settingsResult.error);
+   if(videoResult.error)console.error('Omoola homepage video could not be loaded:',videoResult.error);
   }catch(error){
    if(current!==requestId.current)return;
    console.error('Unable to load Omoola public product catalogue:',error);
@@ -62,6 +65,7 @@ export function StoreProvider({children}){
    .on('postgres_changes',{event:'*',schema:'public',table:'products'},refresh)
    .on('postgres_changes',{event:'*',schema:'public',table:'categories'},refresh)
    .on('postgres_changes',{event:'*',schema:'public',table:'promotional_banners'},refresh)
+   .on('postgres_changes',{event:'*',schema:'public',table:'homepage_video'},refresh)
    .subscribe(status=>{if(status==='SUBSCRIBED')refresh();else if(status==='CHANNEL_ERROR'||status==='TIMED_OUT')console.error('Omoola live catalogue realtime connection:',status)});
   window.addEventListener('focus',refresh);
   window.addEventListener('pageshow',refresh);
@@ -75,6 +79,6 @@ export function StoreProvider({children}){
  useEffect(()=>{let alive=true;async function check(){if(!session?.user){setAdmin(false);return}const {data,error}=await supabase.from('admin_profiles').select('role').eq('user_id',session.user.id).maybeSingle();if(alive)setAdmin(!error&&Boolean(data))}check();return()=>{alive=false}},[session]);
  const add=(p,q=1)=>setCart(old=>{const x=old.find(i=>i.id===p.id);return x?old.map(i=>i.id===p.id?{...i,quantity:i.quantity+q}:i):[...old,{...p,quantity:q}]});
  const quantity=(id,q)=>setCart(old=>old.map(i=>i.id===id?{...i,quantity:Math.max(1,q)}:i));const remove=id=>setCart(old=>old.filter(i=>i.id!==id));const clear=()=>setCart([]);
- const value=useMemo(()=>({products,categories,banners,settings,loading,catalogueError,cart,session,admin,add,quantity,remove,clear,refresh:load,subtotal:cart.reduce((s,i)=>s+i.price*i.quantity,0)}),[products,categories,banners,settings,loading,catalogueError,cart,session,admin]);
+ const value=useMemo(()=>({products,categories,banners,homepageVideo,settings,loading,catalogueError,cart,session,admin,add,quantity,remove,clear,refresh:load,subtotal:cart.reduce((s,i)=>s+i.price*i.quantity,0)}),[products,categories,banners,homepageVideo,settings,loading,catalogueError,cart,session,admin]);
  return <C.Provider value={value}>{children}</C.Provider>;
 }
